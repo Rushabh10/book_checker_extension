@@ -1,4 +1,26 @@
-const API_BASE = 'http://127.0.0.1:8000';
+const OPENROUTER_URL = 'https://openrouter.ai/api/alpha/decisions';
+const DEFAULT_MODEL = 'typesafe/jev-1.13';
+const SEARCH_FORMAT_FILTER = 'BK';
+const TAB_LOAD_TIMEOUT_MS = 30000;
+const SPA_RENDER_WAIT_MS = 2500;
+const DEFAULT_BACKEND_URL = 'http://127.0.0.1:8000';
+
+const DEFAULT_SETTINGS = {
+  mode: 'browser',
+  backendUrl: DEFAULT_BACKEND_URL,
+  openrouterApiKey: '',
+  libraries: [
+    {
+      id: 'my_library',
+      label: 'Sunnyvale',
+      searchUrl: 'https://sunnyvale.bibliocommons.com/v2/search',
+      extraParams: {},
+    },
+  ],
+  libbyUrls: [
+    'https://libbyapp.com/search/sunnyvale/search/books',
+  ],
+};
 
 function cleanTitle(rawTitle) {
   if (!rawTitle) {
@@ -11,8 +33,278 @@ function cleanTitle(rawTitle) {
     .trim();
 }
 
-async function fetchBookStatus(title) {
-  const response = await fetch(`${API_BASE}/check`, {
+function getSettings() {
+  return new Promise((resolve) => {
+    const store = chrome.storage?.sync || chrome.storage?.local;
+    if (!store) {
+      resolve({ ...DEFAULT_SETTINGS });
+      return;
+    }
+
+    store.get(['mode', 'backendUrl', 'openrouterApiKey', 'libraries', 'libbyUrls'], (data) => {
+      resolve({
+        mode: data?.mode === 'backend' ? 'backend' : 'browser',
+        backendUrl:
+          typeof data?.backendUrl === 'string' && data.backendUrl.trim()
+            ? data.backendUrl.trim().replace(/\/+$/, '')
+            : DEFAULT_BACKEND_URL,
+        openrouterApiKey: typeof data?.openrouterApiKey === 'string' ? data.openrouterApiKey.trim() : '',
+        libraries: Array.isArray(data?.libraries) ? data.libraries : DEFAULT_SETTINGS.libraries,
+        libbyUrls: Array.isArray(data?.libbyUrls) ? data.libbyUrls : DEFAULT_SETTINGS.libbyUrls,
+      });
+    });
+  });
+}
+
+function saveSettings(settings) {
+  return new Promise((resolve, reject) => {
+    const store = chrome.storage?.sync || chrome.storage?.local;
+    if (!store) {
+      reject(new Error('Chrome storage is unavailable'));
+      return;
+    }
+
+    const sanitized = {
+      mode: settings?.mode === 'backend' ? 'backend' : 'browser',
+      backendUrl:
+        String(settings?.backendUrl || DEFAULT_BACKEND_URL)
+          .trim()
+          .replace(/\/+$/, '') || DEFAULT_BACKEND_URL,
+      openrouterApiKey: String(settings?.openrouterApiKey || '').trim(),
+      libraries: Array.isArray(settings?.libraries)
+        ? settings.libraries
+            .filter((lib) => lib && lib.searchUrl && String(lib.searchUrl).trim())
+            .map((lib, idx) => {
+              const label = String(lib.label || '').trim() || `Library ${idx + 1}`;
+              const id =
+                String(lib.id || '')
+                  .trim()
+                  .toLowerCase()
+                  .replace(/[^a-z0-9_]+/g, '_') ||
+                label.toLowerCase().replace(/[^a-z0-9_]+/g, '_') ||
+                `library_${idx + 1}`;
+              return {
+                id,
+                label,
+                searchUrl: String(lib.searchUrl).trim(),
+                extraParams: lib.extraParams && typeof lib.extraParams === 'object' ? lib.extraParams : {},
+              };
+            })
+        : [],
+      libbyUrls: Array.isArray(settings?.libbyUrls)
+        ? settings.libbyUrls.map((u) => String(u || '').trim().replace(/\/+$/, '')).filter(Boolean)
+        : [],
+    };
+
+    store.set(sanitized, () => {
+      if (chrome.runtime.lastError) {
+        reject(new Error(chrome.runtime.lastError.message));
+        return;
+      }
+      resolve(sanitized);
+    });
+  });
+}
+
+function buildLibrarySearchUrl(title, library) {
+  const url = new URL(library.searchUrl);
+  url.searchParams.set('query', title);
+  url.searchParams.set('searchType', 'keyword');
+  url.searchParams.set('f_FORMAT', SEARCH_FORMAT_FILTER);
+
+  if (library.extraParams && typeof library.extraParams === 'object') {
+    for (const [key, value] of Object.entries(library.extraParams)) {
+      if (key && value !== undefined && value !== null && value !== '') {
+        url.searchParams.set(key, String(value));
+      }
+    }
+  }
+
+  return url.toString();
+}
+
+function buildLibbySearchUrl(title, baseUrl) {
+  const cleanBase = String(baseUrl).replace(/\/+$/, '');
+  const encodedTitle = encodeURIComponent(title).replace(/%20/g, '+');
+  return `${cleanBase}/query-${encodedTitle}/page-1`;
+}
+
+function wait(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function waitForTabComplete(tabId, timeoutMs = TAB_LOAD_TIMEOUT_MS) {
+  return new Promise((resolve) => {
+    let finished = false;
+
+    const cleanup = () => {
+      if (finished) return;
+      finished = true;
+      chrome.tabs.onUpdated.removeListener(onUpdated);
+      chrome.tabs.onRemoved.removeListener(onRemoved);
+      clearTimeout(timer);
+      resolve();
+    };
+
+    const onUpdated = (updatedTabId, changeInfo) => {
+      if (updatedTabId === tabId && changeInfo.status === 'complete') {
+        cleanup();
+      }
+    };
+
+    const onRemoved = (removedTabId) => {
+      if (removedTabId === tabId) {
+        cleanup();
+      }
+    };
+
+    const timer = setTimeout(cleanup, timeoutMs);
+
+    chrome.tabs.onUpdated.addListener(onUpdated);
+    chrome.tabs.onRemoved.addListener(onRemoved);
+
+    chrome.tabs.get(tabId, (tab) => {
+      if (chrome.runtime.lastError || !tab || tab.status === 'complete') {
+        cleanup();
+      }
+    });
+  });
+}
+
+async function fetchPageTextViaTab(url) {
+  const tab = await chrome.tabs.create({ url, active: false });
+  try {
+    await waitForTabComplete(tab.id);
+    await wait(SPA_RENDER_WAIT_MS);
+
+    const results = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: () => (document.body ? document.body.innerText : ''),
+    });
+
+    return String(results?.[0]?.result || '');
+  } finally {
+    try {
+      await chrome.tabs.remove(tab.id);
+    } catch {
+      // Tab may already be closed
+    }
+  }
+}
+
+function buildJevPayload(title, searchUrl, pageText, isLibby) {
+  const truncatedText = pageText.slice(0, 25000);
+  const siteBaseUrl = isLibby ? 'https://libbyapp.com/' : new URL(searchUrl).origin + '/';
+
+  const availabilityInstructions = isLibby
+    ? 'If the title appears in the results, is the book available to borrow from Libby according to the page text? Look for the Borrow action and treat Place Hold as not available. Do not click anything.'
+    : 'If the title appears in the results, is the book available according to the page text?';
+
+  return {
+    model: DEFAULT_MODEL,
+    state: {
+      book: {
+        title,
+        site: siteBaseUrl,
+        search_url: searchUrl,
+        page_text: truncatedText,
+      },
+      book_text: `Title: ${title}\nSearch URL: ${searchUrl}\n\nPage text:\n${truncatedText}`,
+    },
+    questions: {
+      book_title_appears_in_results: {
+        type: 'noul',
+        instructions:
+          'Does the provided library results page show the target book title in the results? ' +
+          'The page has already been filtered to physical books using the BK format filter. ' +
+          'Use the exact requested title, even if minor punctuation differs.',
+        criteria: {
+          true: 'The exact or clearly matching title appears in the search results page.',
+          false: 'The title does not appear in the results.',
+        },
+      },
+      book_available: {
+        type: 'noul',
+        instructions: availabilityInstructions,
+        criteria: {
+          true: 'The page clearly shows the item as available or in stock.',
+          false: 'The page does not show it as available, or it appears unavailable/checked out.',
+        },
+      },
+    },
+  };
+}
+
+async function evaluateBookWithJev(title, searchUrl, pageText, apiKey, isLibby) {
+  const payload = buildJevPayload(title, searchUrl, pageText, isLibby);
+
+  const response = await fetch(OPENROUTER_URL, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+      'HTTP-Referer': 'http://localhost',
+      'X-Title': 'book-checker-extension',
+    },
+    body: JSON.stringify(payload),
+  });
+
+  if (!response.ok) {
+    const errText = await response.text();
+    throw new Error(`OpenRouter request failed (${response.status}): ${errText.slice(0, 200)}`);
+  }
+
+  const data = await response.json();
+  const answers = data?.answers || {};
+  const titlePresent = Number(answers?.book_title_appears_in_results?.noul ?? 0);
+  const available = Number(answers?.book_available?.noul ?? 0);
+  const finalAvailable = titlePresent >= 0.5 && available >= 0.5;
+
+  return {
+    available: finalAvailable,
+    status: finalAvailable ? 'Yes' : 'No',
+  };
+}
+
+async function checkPhysicalLibrary(title, library, apiKey) {
+  const searchUrl = buildLibrarySearchUrl(title, library);
+  const pageText = await fetchPageTextViaTab(searchUrl);
+  const evaluation = await evaluateBookWithJev(title, searchUrl, pageText, apiKey, false);
+
+  return {
+    id: library.id,
+    label: library.label,
+    available: evaluation.available,
+    status: evaluation.status,
+  };
+}
+
+async function checkLibby(title, libbyUrls, apiKey) {
+  // Check Libby libraries sequentially and stop early as soon as one is available to save tokens
+  for (const baseUrl of libbyUrls) {
+    const searchUrl = buildLibbySearchUrl(title, baseUrl);
+    const pageText = await fetchPageTextViaTab(searchUrl);
+    const evaluation = await evaluateBookWithJev(title, searchUrl, pageText, apiKey, true);
+    if (evaluation.available) {
+      return {
+        id: 'libby',
+        label: 'Libby',
+        available: true,
+        status: 'Yes',
+      };
+    }
+  }
+
+  return {
+    id: 'libby',
+    label: 'Libby',
+    available: false,
+    status: 'No',
+  };
+}
+
+async function fetchBookStatusFromBackend(title, backendUrl) {
+  const response = await fetch(`${backendUrl}/check`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -22,10 +314,39 @@ async function fetchBookStatus(title) {
 
   if (!response.ok) {
     const text = await response.text();
-    throw new Error(`Backend request failed (${response.status}): ${text}`);
+    throw new Error(`Backend request failed (${response.status}): ${text.slice(0, 200)}`);
   }
 
   return response.json();
+}
+
+async function fetchBookStatus(title) {
+  const settings = await getSettings();
+
+  if (settings.mode === 'backend') {
+    return fetchBookStatusFromBackend(title, settings.backendUrl);
+  }
+
+  if (!settings.openrouterApiKey) {
+    throw new Error('OpenRouter API key not set. Click the Library Finder icon → ⚙ Settings to add your key (or switch to Local FastAPI mode).');
+  }
+
+  const hasLibraries = settings.libraries.length > 0;
+  const hasLibby = settings.libbyUrls.length > 0;
+  if (!hasLibraries && !hasLibby) {
+    throw new Error('No library or Libby URLs configured. Click the Library Finder icon → ⚙ Settings.');
+  }
+
+  const tasks = settings.libraries.map((lib) =>
+    checkPhysicalLibrary(title, lib, settings.openrouterApiKey)
+  );
+
+  if (hasLibby) {
+    tasks.push(checkLibby(title, settings.libbyUrls, settings.openrouterApiKey));
+  }
+
+  const sources = await Promise.all(tasks);
+  return { title, sources };
 }
 
 async function ensureContentScript(tabId) {
@@ -95,7 +416,7 @@ async function runCheckForTab(tabId, title, selectionInfo) {
     await sendToTab(tabId, {
       type: 'SHOW_BOOK_ERROR',
       title: cleaned,
-      error: error.message || 'Could not reach local backend',
+      error: error.message || 'Availability check failed',
       selectionInfo: anchor,
     });
   }
@@ -114,6 +435,20 @@ async function runCheckForActiveSelection(tabId) {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message.type === 'GET_SETTINGS') {
+    getSettings()
+      .then((settings) => sendResponse({ ok: true, settings }))
+      .catch((error) => sendResponse({ ok: false, error: error.message }));
+    return true;
+  }
+
+  if (message.type === 'SAVE_SETTINGS') {
+    saveSettings(message.settings)
+      .then((settings) => sendResponse({ ok: true, settings }))
+      .catch((error) => sendResponse({ ok: false, error: error.message }));
+    return true;
+  }
+
   if (message.type === 'CHECK_BOOK') {
     const cleaned = cleanTitle(message.title);
     if (!cleaned) {
@@ -129,7 +464,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         console.error(error);
         sendResponse({
           ok: false,
-          error: error.message || 'Could not reach local backend',
+          error: error.message || 'Availability check failed',
         });
       });
 

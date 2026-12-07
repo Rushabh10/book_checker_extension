@@ -128,6 +128,118 @@
     return list;
   }
 
+  /* ---------- Settings Helpers ---------- */
+
+  function formatLibrariesForTextarea(libraries) {
+    if (!Array.isArray(libraries) || libraries.length === 0) {
+      return '';
+    }
+    return libraries
+      .map((lib) => {
+        let fullUrl = lib.searchUrl || '';
+        if (fullUrl && lib.extraParams && Object.keys(lib.extraParams).length > 0) {
+          try {
+            const u = new URL(fullUrl);
+            for (const [k, v] of Object.entries(lib.extraParams)) {
+              u.searchParams.set(k, String(v));
+            }
+            fullUrl = u.toString();
+          } catch {
+            // Keep raw URL
+          }
+        }
+        return `${lib.label || lib.id || 'Library'} | ${fullUrl}`;
+      })
+      .join('\n');
+  }
+
+  function parseLibrariesFromTextarea(text) {
+    return String(text || '')
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((line, idx) => {
+        let label = '';
+        let rawUrl = line;
+
+        if (line.includes('|')) {
+          const [left, ...rest] = line.split('|');
+          label = left.trim();
+          rawUrl = rest.join('|').trim();
+        }
+
+        let searchUrl = rawUrl;
+        const extraParams = {};
+        try {
+          const parsed = new URL(rawUrl);
+          searchUrl = `${parsed.origin}${parsed.pathname}`;
+          parsed.searchParams.forEach((value, key) => {
+            if (!['query', 'searchType', 'f_FORMAT'].includes(key)) {
+              extraParams[key] = value;
+            }
+          });
+          if (!label) {
+            label = parsed.hostname.split('.')[0].replace(/[-_]+/g, ' ');
+            label = label.charAt(0).toUpperCase() + label.slice(1);
+          }
+        } catch {
+          if (!label) {
+            label = `Library ${idx + 1}`;
+          }
+        }
+
+        const id = label.toLowerCase().replace(/[^a-z0-9]+/g, '_') || `library_${idx + 1}`;
+        return { id, label, searchUrl, extraParams };
+      });
+  }
+
+  function parseLibbyFromTextarea(text) {
+    return String(text || '')
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean);
+  }
+
+  function loadSettingsIntoDrawer(drawer, { autoOpenIfMissingKey = false } = {}) {
+    chrome.runtime.sendMessage({ type: 'GET_SETTINGS' }, (response) => {
+      if (chrome.runtime.lastError || !response?.ok) {
+        return;
+      }
+
+      const settings = response.settings || {};
+      const modeSelect = drawer.querySelector('.lf-settings-mode');
+      const backendUrlInput = drawer.querySelector('.lf-settings-backend-url');
+      const keyInput = drawer.querySelector('.lf-settings-key');
+      const libsInput = drawer.querySelector('.lf-settings-libs');
+      const libbyInput = drawer.querySelector('.lf-settings-libby');
+      const settingsCard = drawer.querySelector('.lf-settings-card');
+
+      const mode = settings.mode === 'backend' ? 'backend' : 'browser';
+      if (modeSelect) modeSelect.value = mode;
+      if (backendUrlInput) backendUrlInput.value = settings.backendUrl || 'http://127.0.0.1:8000';
+      if (keyInput) keyInput.value = settings.openrouterApiKey || '';
+      if (libsInput) libsInput.value = formatLibrariesForTextarea(settings.libraries);
+      if (libbyInput) libbyInput.value = (settings.libbyUrls || []).join('\n');
+
+      updateSettingsModeVisibility(drawer, mode);
+
+      if (autoOpenIfMissingKey && mode === 'browser' && !settings.openrouterApiKey && settingsCard) {
+        settingsCard.classList.remove('lf-hidden');
+      }
+    });
+  }
+
+  function updateSettingsModeVisibility(drawer, mode) {
+    const browserSection = drawer.querySelector('.lf-settings-browser-fields');
+    const backendSection = drawer.querySelector('.lf-settings-backend-fields');
+    if (browserSection) {
+      browserSection.classList.toggle('lf-hidden', mode === 'backend');
+    }
+    if (backendSection) {
+      backendSection.classList.toggle('lf-hidden', mode !== 'backend');
+    }
+  }
+
   /* ---------- Resizable Side Drawer ---------- */
 
   function openDrawer({ initialTitle = '', autoCheck = false } = {}) {
@@ -182,6 +294,16 @@
       heading.className = 'lf-drawer-heading';
       heading.textContent = 'Library Finder';
 
+      const topActions = document.createElement('div');
+      topActions.className = 'lf-drawer-actions';
+
+      const settingsBtn = document.createElement('button');
+      settingsBtn.type = 'button';
+      settingsBtn.className = 'lf-icon-btn';
+      settingsBtn.setAttribute('aria-label', 'Settings');
+      settingsBtn.title = 'Settings (API key & library URLs)';
+      settingsBtn.textContent = '⚙';
+
       const closeBtn = document.createElement('button');
       closeBtn.type = 'button';
       closeBtn.className = 'lf-close';
@@ -192,13 +314,167 @@
         removeDrawer();
       });
 
-      topBar.append(heading, closeBtn);
+      topActions.append(settingsBtn, closeBtn);
+      topBar.append(heading, topActions);
 
       const desc = document.createElement('p');
       desc.className = 'lf-drawer-desc';
       desc.textContent =
-        'Highlight a book title on any page (or type one below) to check availability across your configured local libraries and Libby.';
+        'Highlight a book title on any page (or type one below) to check availability across your configured local libraries and Libby — right in your browser.';
 
+      /* Settings Card */
+      const settingsCard = document.createElement('div');
+      settingsCard.className = 'lf-drawer-card lf-settings-card lf-hidden';
+
+      const settingsHeader = document.createElement('div');
+      settingsHeader.className = 'lf-header-row';
+
+      const settingsTitle = document.createElement('div');
+      settingsTitle.className = 'lf-header';
+      settingsTitle.textContent = 'Settings (Synced to Chrome)';
+
+      const closeSettingsBtn = document.createElement('button');
+      closeSettingsBtn.type = 'button';
+      closeSettingsBtn.className = 'lf-close';
+      closeSettingsBtn.setAttribute('aria-label', 'Close settings');
+      closeSettingsBtn.textContent = '×';
+      closeSettingsBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        settingsCard.classList.add('lf-hidden');
+      });
+
+      settingsHeader.append(settingsTitle, closeSettingsBtn);
+
+      const modeLabel = document.createElement('label');
+      modeLabel.className = 'lf-drawer-label';
+      modeLabel.textContent = 'Search Mode';
+
+      const modeSelect = document.createElement('select');
+      modeSelect.className = 'lf-drawer-input lf-settings-mode';
+
+      const optBrowser = document.createElement('option');
+      optBrowser.value = 'browser';
+      optBrowser.textContent = 'Browser-only (no backend)';
+
+      const optBackend = document.createElement('option');
+      optBackend.value = 'backend';
+      optBackend.textContent = 'Local FastAPI backend';
+
+      modeSelect.append(optBrowser, optBackend);
+      modeSelect.addEventListener('change', () => {
+        updateSettingsModeVisibility(drawer, modeSelect.value);
+      });
+
+      const backendFields = document.createElement('div');
+      backendFields.className = 'lf-settings-group lf-settings-backend-fields lf-hidden';
+
+      const backendUrlLabel = document.createElement('label');
+      backendUrlLabel.className = 'lf-drawer-label';
+      backendUrlLabel.textContent = 'Backend URL';
+
+      const backendUrlInput = document.createElement('input');
+      backendUrlInput.type = 'text';
+      backendUrlInput.className = 'lf-drawer-input lf-settings-backend-url';
+      backendUrlInput.placeholder = 'http://127.0.0.1:8000';
+      backendUrlInput.value = 'http://127.0.0.1:8000';
+
+      const backendNote = document.createElement('div');
+      backendNote.className = 'lf-drawer-hint';
+      backendNote.textContent =
+        'Uses your local FastAPI server (.env + libraries.json) so your API key stays off Chrome.';
+
+      backendFields.append(backendUrlLabel, backendUrlInput, backendNote);
+
+      const browserFields = document.createElement('div');
+      browserFields.className = 'lf-settings-group lf-settings-browser-fields';
+
+      const keyLabel = document.createElement('label');
+      keyLabel.className = 'lf-drawer-label';
+      keyLabel.textContent = 'OpenRouter API Key';
+
+      const keyInput = document.createElement('input');
+      keyInput.type = 'password';
+      keyInput.className = 'lf-drawer-input lf-settings-key';
+      keyInput.placeholder = 'sk-or-v1-...';
+      keyInput.autocomplete = 'off';
+
+      const libsLabel = document.createElement('label');
+      libsLabel.className = 'lf-drawer-label';
+      libsLabel.textContent = 'Local Libraries (Label | BiblioCommons URL, one per line)';
+
+      const libsInput = document.createElement('textarea');
+      libsInput.className = 'lf-drawer-textarea lf-settings-libs';
+      libsInput.rows = 3;
+      libsInput.placeholder = 'Sunnyvale | https://sunnyvale.bibliocommons.com/v2/search';
+
+      const libbyLabel = document.createElement('label');
+      libbyLabel.className = 'lf-drawer-label';
+      libbyLabel.textContent = 'Libby Search URLs (one per line)';
+
+      const libbyInput = document.createElement('textarea');
+      libbyInput.className = 'lf-drawer-textarea lf-settings-libby';
+      libbyInput.rows = 3;
+      libbyInput.placeholder = 'https://libbyapp.com/search/sunnyvale/search/books';
+
+      browserFields.append(keyLabel, keyInput, libsLabel, libsInput, libbyLabel, libbyInput);
+
+      const saveBtn = document.createElement('button');
+      saveBtn.type = 'button';
+      saveBtn.className = 'lf-drawer-btn';
+      saveBtn.textContent = 'Save settings';
+
+      const saveStatus = document.createElement('div');
+      saveStatus.className = 'lf-settings-status';
+
+      saveBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        saveBtn.disabled = true;
+        saveStatus.textContent = 'Saving…';
+
+        const payload = {
+          mode: modeSelect.value,
+          backendUrl: backendUrlInput.value.trim() || 'http://127.0.0.1:8000',
+          openrouterApiKey: keyInput.value.trim(),
+          libraries: parseLibrariesFromTextarea(libsInput.value),
+          libbyUrls: parseLibbyFromTextarea(libbyInput.value),
+        };
+
+        chrome.runtime.sendMessage({ type: 'SAVE_SETTINGS', settings: payload }, (response) => {
+          saveBtn.disabled = false;
+          if (chrome.runtime.lastError || !response?.ok) {
+            saveStatus.textContent = `Error: ${chrome.runtime.lastError?.message || response?.error || 'Could not save'}`;
+            saveStatus.className = 'lf-settings-status lf-status-err';
+            return;
+          }
+
+          saveStatus.textContent = 'Saved! Synced to your Chrome profile.';
+          saveStatus.className = 'lf-settings-status lf-status-ok';
+          setTimeout(() => {
+            saveStatus.textContent = '';
+          }, 3000);
+        });
+      });
+
+      settingsCard.append(
+        settingsHeader,
+        modeLabel,
+        modeSelect,
+        backendFields,
+        browserFields,
+        saveBtn,
+        saveStatus
+      );
+
+      settingsBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        const willShow = settingsCard.classList.contains('lf-hidden');
+        settingsCard.classList.toggle('lf-hidden');
+        if (willShow) {
+          loadSettingsIntoDrawer(drawer);
+        }
+      });
+
+      /* Search Card */
       const searchCard = document.createElement('div');
       searchCard.className = 'lf-drawer-card';
 
@@ -246,6 +522,7 @@
 
       searchCard.append(label, input, checkBtn, hint);
 
+      /* Result Card */
       const resultCard = document.createElement('div');
       resultCard.className = 'lf-drawer-card lf-drawer-result lf-hidden';
 
@@ -278,9 +555,11 @@
 
       resultCard.append(resultHeader, resultTitle, resultBody);
 
-      inner.append(topBar, desc, searchCard, resultCard);
+      inner.append(topBar, desc, settingsCard, searchCard, resultCard);
       drawer.append(resizeHandle, inner);
       document.body.appendChild(drawer);
+
+      loadSettingsIntoDrawer(drawer, { autoOpenIfMissingKey: true });
     }
 
     if (initialTitle) {
@@ -299,7 +578,7 @@
       return;
     }
 
-    const input = drawer.querySelector('.lf-drawer-input');
+    const input = drawer.querySelector('.lf-drawer-card:not(.lf-settings-card) .lf-drawer-input');
     const hint = drawer.querySelector('.lf-drawer-hint');
     if (input) {
       input.value = title;
@@ -314,7 +593,7 @@
     const resultCard = drawer.querySelector('.lf-drawer-result');
     const resultTitle = drawer.querySelector('.lf-drawer-result .lf-title');
     const resultBody = drawer.querySelector('.lf-drawer-result-body');
-    const checkBtn = drawer.querySelector('.lf-drawer-btn');
+    const checkBtn = drawer.querySelector('.lf-drawer-card:not(.lf-settings-card) .lf-drawer-btn');
 
     resultCard.classList.remove('lf-hidden');
     resultTitle.textContent = title || 'Unknown title';
@@ -335,7 +614,7 @@
     const resultCard = drawer.querySelector('.lf-drawer-result');
     const resultTitle = drawer.querySelector('.lf-drawer-result .lf-title');
     const resultBody = drawer.querySelector('.lf-drawer-result-body');
-    const checkBtn = drawer.querySelector('.lf-drawer-btn');
+    const checkBtn = drawer.querySelector('.lf-drawer-card:not(.lf-settings-card) .lf-drawer-btn');
 
     resultCard.classList.remove('lf-hidden');
     resultTitle.textContent = title || 'Unknown title';
@@ -504,7 +783,7 @@
         if (!response || !response.ok) {
           showResultModal({
             title,
-            error: response?.error || 'Backend request failed. Is uvicorn running on 127.0.0.1:8000?',
+            error: response?.error || 'Availability check failed. Check your API key in Settings.',
             selectionInfo: anchor,
           });
           return;
@@ -548,7 +827,6 @@
       return;
     }
 
-    // Defer slightly so the browser finalizes the selection on click/double-click
     setTimeout(() => {
       const selection = window.getSelection();
       if (!selection || selection.isCollapsed || !selection.toString().trim()) {

@@ -95,6 +95,59 @@
   gap: 8px;
 }
 
+#library-finder-drawer .lf-drawer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+#library-finder-drawer .lf-icon-btn {
+  border: none;
+  background: transparent;
+  color: #5f6f81;
+  font-size: 16px;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+#library-finder-drawer .lf-icon-btn:hover {
+  background: rgba(44, 90, 160, 0.1);
+  color: #1d2a36;
+}
+
+#library-finder-drawer .lf-drawer-textarea {
+  width: 100%;
+  padding: 8px 10px;
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: #1d2a36;
+  background: #f9fbfd;
+  border: 1px solid #cfdbe9;
+  border-radius: 8px;
+  outline: none;
+  resize: vertical;
+}
+
+#library-finder-drawer .lf-drawer-textarea:focus {
+  border-color: #2c5aa0;
+  background: #ffffff;
+}
+
+#library-finder-drawer .lf-settings-status {
+  font-size: 12px;
+  min-height: 16px;
+}
+
+#library-finder-drawer .lf-status-ok {
+  color: #1a7f5a;
+}
+
+#library-finder-drawer .lf-status-err {
+  color: #9b2c2c;
+}
+
 #library-finder-drawer .lf-drawer-heading {
   font-size: 17px;
   font-weight: 700;
@@ -118,8 +171,15 @@
   gap: 8px;
 }
 
-#library-finder-drawer .lf-drawer-card.lf-hidden {
+#library-finder-drawer .lf-drawer-card.lf-hidden,
+#library-finder-drawer .lf-settings-group.lf-hidden {
   display: none;
+}
+
+#library-finder-drawer .lf-settings-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 #library-finder-drawer .lf-drawer-label {
