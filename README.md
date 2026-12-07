@@ -41,13 +41,12 @@ Then choose **Option A (Browser-only)** or **Option B (Local FastAPI Backend)** 
 
 ### Option A: Browser-only (Recommended — No backend needed)
 
-Best if you want zero Python/server setup and want the extension to work across all your Chrome devices via Chrome Sync.
+Best if you want zero Python/server setup. Your library URLs sync across your Chrome devices, while your OpenRouter API key is stored locally on each device (`chrome.storage.local`) inside the extension's isolated Options page (`chrome-extension://`) so webpages can never access it.
 
-1. Click the **Library Finder** toolbar icon on any webpage to open the side drawer.
-2. Click **⚙ Settings** (it opens automatically on first use if no key is set).
-3. Keep **Search Mode** set to **Browser-only (no backend)**.
-4. Enter your:
-   - **OpenRouter API Key** (`sk-or-v1-...`)
+1. Click the **Library Finder** toolbar icon on any webpage to open the side drawer, then click **⚙** (or right-click the extension icon → **Options**).
+2. Keep **Search Mode** set to **Browser-only (no backend)**.
+3. Enter your:
+   - **OpenRouter API Key** (`sk-or-v1-...`) — *tip: create a dedicated key with a low monthly spending cap.*
    - **Local Libraries** — one per line in `Label | BiblioCommons Search URL` format (any query params like `?locale=en-US&f_STATUS=5R` are preserved automatically):
      ```text
      Sunnyvale | https://sunnyvale.bibliocommons.com/v2/search
@@ -56,7 +55,7 @@ Best if you want zero Python/server setup and want the extension to work across 
      ```text
      https://libbyapp.com/search/sunnyvale/search/books
      ```
-5. Click **Save settings** (synced privately to your Chrome profile via `chrome.storage.sync`).
+4. Click **Save settings**.
 
 ### Option B: Local FastAPI Backend (Keeps your API key out of Chrome)
 

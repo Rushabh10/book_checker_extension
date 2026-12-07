@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Library Finder — Settings</title>
+  <link rel="stylesheet" href="options.css" />
+</head>
+<body>
+  <main class="opt-container">
+    <header class="opt-header">
+      <h1>Library Finder Settings</h1>
+      <p class="opt-desc">
+        Configure how Library Finder checks availability across your local libraries and Libby.
+        This page runs in the isolated extension origin so webpages cannot access your API key.
+      </p>
+    </header>
+
+    <section class="opt-card">
+      <div class="opt-field">
+        <label for="mode-select">Search Mode</label>
+        <select id="mode-select">
+          <option value="browser">Browser-only (no backend)</option>
+          <option value="backend">Local FastAPI backend</option>
+        </select>
+      </div>
+
+      <div id="backend-fields" class="opt-group hidden">
+        <div class="opt-field">
+          <label for="backend-url">Backend URL</label>
+          <input id="backend-url" type="text" placeholder="http://127.0.0.1:8000" />
+          <p class="opt-hint">
+            Uses your local FastAPI server (<code>.env</code> + <code>libraries.json</code>) so your API key stays off Chrome completely.
+          </p>
+        </div>
+      </div>
+
+      <div id="browser-fields" class="opt-group">
+        <div class="opt-field">
+          <label for="api-key">OpenRouter API Key</label>
+          <input id="api-key" type="password" placeholder="sk-or-v1-..." autocomplete="off" />
+          <p class="opt-hint">
+            Stored locally on this device only (<code>chrome.storage.local</code>) — never synced to Google or exposed to webpages. Tip: create a dedicated OpenRouter key with a low monthly spending cap.
+          </p>
+        </div>
+
+        <div class="opt-field">
+          <label for="libraries-input">Local Libraries (<code>Label | BiblioCommons Search URL</code>, one per line)</label>
+          <textarea
+            id="libraries-input"
+            rows="4"
+            placeholder="Sunnyvale | https://sunnyvale.bibliocommons.com/v2/search"
+          ></textarea>
+          <p class="opt-hint">
+            Any extra query parameters (such as <code>?locale=en-US&amp;f_STATUS=5R</code>) are preserved automatically. Synced across your Chrome devices.
+          </p>
+        </div>
+
+        <div class="opt-field">
+          <label for="libby-input">Libby Search URLs (one per line)</label>
+          <textarea
+            id="libby-input"
+            rows="4"
+            placeholder="https://libbyapp.com/search/sunnyvale/search/books"
+          ></textarea>
+          <p class="opt-hint">
+            Synced across your Chrome devices. Checks stop early as soon as one Libby library has the book available to borrow.
+          </p>
+        </div>
+      </div>
+
+      <div class="opt-actions">
+        <button id="save-btn" type="button">Save settings</button>
+        <span id="save-status" class="opt-status" aria-live="polite"></span>
+      </div>
+    </section>
+  </main>
+
+  <script src="options.js"></script>
+</body>
+</html>

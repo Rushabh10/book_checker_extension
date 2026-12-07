@@ -117,37 +117,6 @@
   color: #1d2a36;
 }
 
-#library-finder-drawer .lf-drawer-textarea {
-  width: 100%;
-  padding: 8px 10px;
-  font-size: 12px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  color: #1d2a36;
-  background: #f9fbfd;
-  border: 1px solid #cfdbe9;
-  border-radius: 8px;
-  outline: none;
-  resize: vertical;
-}
-
-#library-finder-drawer .lf-drawer-textarea:focus {
-  border-color: #2c5aa0;
-  background: #ffffff;
-}
-
-#library-finder-drawer .lf-settings-status {
-  font-size: 12px;
-  min-height: 16px;
-}
-
-#library-finder-drawer .lf-status-ok {
-  color: #1a7f5a;
-}
-
-#library-finder-drawer .lf-status-err {
-  color: #9b2c2c;
-}
-
 #library-finder-drawer .lf-drawer-heading {
   font-size: 17px;
   font-weight: 700;

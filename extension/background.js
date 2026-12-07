@@ -33,77 +33,130 @@ function cleanTitle(rawTitle) {
     .trim();
 }
 
-function getSettings() {
+function storageGet(area, keys) {
   return new Promise((resolve) => {
-    const store = chrome.storage?.sync || chrome.storage?.local;
-    if (!store) {
-      resolve({ ...DEFAULT_SETTINGS });
+    if (!area) {
+      resolve({});
       return;
     }
-
-    store.get(['mode', 'backendUrl', 'openrouterApiKey', 'libraries', 'libbyUrls'], (data) => {
-      resolve({
-        mode: data?.mode === 'backend' ? 'backend' : 'browser',
-        backendUrl:
-          typeof data?.backendUrl === 'string' && data.backendUrl.trim()
-            ? data.backendUrl.trim().replace(/\/+$/, '')
-            : DEFAULT_BACKEND_URL,
-        openrouterApiKey: typeof data?.openrouterApiKey === 'string' ? data.openrouterApiKey.trim() : '',
-        libraries: Array.isArray(data?.libraries) ? data.libraries : DEFAULT_SETTINGS.libraries,
-        libbyUrls: Array.isArray(data?.libbyUrls) ? data.libbyUrls : DEFAULT_SETTINGS.libbyUrls,
-      });
+    area.get(keys, (data) => {
+      resolve(chrome.runtime.lastError ? {} : data || {});
     });
   });
 }
 
-function saveSettings(settings) {
+function storageSet(area, obj) {
   return new Promise((resolve, reject) => {
-    const store = chrome.storage?.sync || chrome.storage?.local;
-    if (!store) {
-      reject(new Error('Chrome storage is unavailable'));
+    if (!area) {
+      resolve();
       return;
     }
-
-    const sanitized = {
-      mode: settings?.mode === 'backend' ? 'backend' : 'browser',
-      backendUrl:
-        String(settings?.backendUrl || DEFAULT_BACKEND_URL)
-          .trim()
-          .replace(/\/+$/, '') || DEFAULT_BACKEND_URL,
-      openrouterApiKey: String(settings?.openrouterApiKey || '').trim(),
-      libraries: Array.isArray(settings?.libraries)
-        ? settings.libraries
-            .filter((lib) => lib && lib.searchUrl && String(lib.searchUrl).trim())
-            .map((lib, idx) => {
-              const label = String(lib.label || '').trim() || `Library ${idx + 1}`;
-              const id =
-                String(lib.id || '')
-                  .trim()
-                  .toLowerCase()
-                  .replace(/[^a-z0-9_]+/g, '_') ||
-                label.toLowerCase().replace(/[^a-z0-9_]+/g, '_') ||
-                `library_${idx + 1}`;
-              return {
-                id,
-                label,
-                searchUrl: String(lib.searchUrl).trim(),
-                extraParams: lib.extraParams && typeof lib.extraParams === 'object' ? lib.extraParams : {},
-              };
-            })
-        : [],
-      libbyUrls: Array.isArray(settings?.libbyUrls)
-        ? settings.libbyUrls.map((u) => String(u || '').trim().replace(/\/+$/, '')).filter(Boolean)
-        : [],
-    };
-
-    store.set(sanitized, () => {
+    area.set(obj, () => {
       if (chrome.runtime.lastError) {
         reject(new Error(chrome.runtime.lastError.message));
         return;
       }
-      resolve(sanitized);
+      resolve();
     });
   });
+}
+
+function storageRemove(area, keys) {
+  return new Promise((resolve) => {
+    if (!area) {
+      resolve();
+      return;
+    }
+    area.remove(keys, () => resolve());
+  });
+}
+
+async function getSettings() {
+  const syncStore = chrome.storage?.sync || chrome.storage?.local;
+  const localStore = chrome.storage?.local;
+
+  const [syncData, localData] = await Promise.all([
+    storageGet(syncStore, ['mode', 'backendUrl', 'libraries', 'libbyUrls', 'openrouterApiKey']),
+    storageGet(localStore, ['openrouterApiKey']),
+  ]);
+
+  let apiKey = typeof localData?.openrouterApiKey === 'string' ? localData.openrouterApiKey.trim() : '';
+
+  // One-time migration: move any legacy API key out of chrome.storage.sync into chrome.storage.local
+  const legacySyncKey =
+    typeof syncData?.openrouterApiKey === 'string' ? syncData.openrouterApiKey.trim() : '';
+  if (legacySyncKey) {
+    if (!apiKey && localStore) {
+      apiKey = legacySyncKey;
+      await storageSet(localStore, { openrouterApiKey: apiKey });
+    }
+    if (chrome.storage?.sync) {
+      await storageRemove(chrome.storage.sync, ['openrouterApiKey']);
+    }
+  }
+
+  return {
+    mode: syncData?.mode === 'backend' ? 'backend' : 'browser',
+    backendUrl:
+      typeof syncData?.backendUrl === 'string' && syncData.backendUrl.trim()
+        ? syncData.backendUrl.trim().replace(/\/+$/, '')
+        : DEFAULT_BACKEND_URL,
+    openrouterApiKey: apiKey,
+    libraries: Array.isArray(syncData?.libraries) ? syncData.libraries : DEFAULT_SETTINGS.libraries,
+    libbyUrls: Array.isArray(syncData?.libbyUrls) ? syncData.libbyUrls : DEFAULT_SETTINGS.libbyUrls,
+  };
+}
+
+async function saveSettings(settings) {
+  const syncStore = chrome.storage?.sync || chrome.storage?.local;
+  const localStore = chrome.storage?.local;
+  if (!syncStore || !localStore) {
+    throw new Error('Chrome storage is unavailable');
+  }
+
+  const sanitizedSync = {
+    mode: settings?.mode === 'backend' ? 'backend' : 'browser',
+    backendUrl:
+      String(settings?.backendUrl || DEFAULT_BACKEND_URL)
+        .trim()
+        .replace(/\/+$/, '') || DEFAULT_BACKEND_URL,
+    libraries: Array.isArray(settings?.libraries)
+      ? settings.libraries
+          .filter((lib) => lib && lib.searchUrl && String(lib.searchUrl).trim())
+          .map((lib, idx) => {
+            const label = String(lib.label || '').trim() || `Library ${idx + 1}`;
+            const id =
+              String(lib.id || '')
+                .trim()
+                .toLowerCase()
+                .replace(/[^a-z0-9_]+/g, '_') ||
+              label.toLowerCase().replace(/[^a-z0-9_]+/g, '_') ||
+              `library_${idx + 1}`;
+            return {
+              id,
+              label,
+              searchUrl: String(lib.searchUrl).trim(),
+              extraParams: lib.extraParams && typeof lib.extraParams === 'object' ? lib.extraParams : {},
+            };
+          })
+      : [],
+    libbyUrls: Array.isArray(settings?.libbyUrls)
+      ? settings.libbyUrls.map((u) => String(u || '').trim().replace(/\/+$/, '')).filter(Boolean)
+      : [],
+  };
+
+  const apiKey = String(settings?.openrouterApiKey || '').trim();
+
+  await Promise.all([
+    storageSet(syncStore, sanitizedSync),
+    storageSet(localStore, { openrouterApiKey: apiKey }),
+    chrome.storage?.sync ? storageRemove(chrome.storage.sync, ['openrouterApiKey']) : Promise.resolve(),
+  ]);
+
+  return {
+    ...sanitizedSync,
+    openrouterApiKey: apiKey,
+  };
 }
 
 function buildLibrarySearchUrl(title, library) {
@@ -435,7 +488,18 @@ async function runCheckForActiveSelection(tabId) {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message.type === 'OPEN_OPTIONS') {
+    chrome.runtime.openOptionsPage();
+    sendResponse({ ok: true });
+    return false;
+  }
+
   if (message.type === 'GET_SETTINGS') {
+    // Only extension-origin pages (e.g. options.html) may read the API key
+    if (sender.url && !sender.url.startsWith(`chrome-extension://${chrome.runtime.id}/`)) {
+      sendResponse({ ok: false, error: 'Unauthorized' });
+      return false;
+    }
     getSettings()
       .then((settings) => sendResponse({ ok: true, settings }))
       .catch((error) => sendResponse({ ok: false, error: error.message }));
@@ -443,6 +507,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.type === 'SAVE_SETTINGS') {
+    if (sender.url && !sender.url.startsWith(`chrome-extension://${chrome.runtime.id}/`)) {
+      sendResponse({ ok: false, error: 'Unauthorized' });
+      return false;
+    }
     saveSettings(message.settings)
       .then((settings) => sendResponse({ ok: true, settings }))
       .catch((error) => sendResponse({ ok: false, error: error.message }));
