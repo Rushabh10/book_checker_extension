@@ -1,7 +1,7 @@
 [project]
 name = "book-checker"
 version = "0.1.0"
-description = "Add your description here"
+description = "Chrome extension and optional local FastAPI backend to check library and Libby book availability"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [

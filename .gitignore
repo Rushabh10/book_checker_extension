@@ -15,5 +15,6 @@ wheels/
 !.env.example
 libraries.json
 
-# Generated reports
+# Generated reports & local lists
 book_report.html
+book_list.txt
