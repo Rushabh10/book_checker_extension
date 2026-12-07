@@ -1,0 +1,13 @@
+{
+  "libraries": {
+    "my_library": {
+      "label": "My Local Library",
+      "base_url": "https://www.library.sunnyvale.ca.gov/",
+      "search_url": "https://sunnyvale.bibliocommons.com/v2/search",
+      "extra_params": {}
+    }
+  },
+  "libby": {
+    "my_libby_library": "https://libbyapp.com/search/sunnyvale/search/books"
+  }
+}

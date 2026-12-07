@@ -1,0 +1,40 @@
+{
+  "manifest_version": 3,
+  "name": "Library Finder",
+  "version": "0.1.0",
+  "description": "Check a selected book title against local library sources and Libby.",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage",
+    "contextMenus",
+    "tabs"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1:8000/*",
+    "https://*.goodreads.com/*",
+    "https://*.bibliocommons.com/*",
+    "https://*.libbyapp.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "css": ["modal.css"]
+    }
+  ],
+  "commands": {
+    "check-book": {
+      "suggested_key": {
+        "default": "Alt+Shift+L"
+      },
+      "description": "Check highlighted book title availability"
+    }
+  },
+  "action": {
+    "default_title": "Library Finder"
+  }
+}
