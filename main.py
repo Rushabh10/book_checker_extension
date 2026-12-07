@@ -452,7 +452,7 @@ def main() -> None:
         if not titles:
             raise ValueError(f"No titles found in {book_list_path}")
 
-        results = [None] * len(titles)
+        results: list[dict | None] = [None] * len(titles)
         max_workers = min(4, max(1, len(titles)))
 
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
@@ -461,8 +461,9 @@ def main() -> None:
                 idx = future_to_index[future]
                 results[idx] = future.result()
 
+        completed_results = [item for item in results if item is not None]
         report_path = os.path.join(os.getcwd(), "book_report.html")
-        html_report = build_html_report(results)
+        html_report = build_html_report(completed_results)
         with open(report_path, "w", encoding="utf-8") as file:
             file.write(html_report)
 
