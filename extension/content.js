@@ -249,12 +249,15 @@
       };
 
       checkBtn.addEventListener('click', (event) => {
+        if (!event.isTrusted) {
+          return;
+        }
         event.stopPropagation();
         triggerSearch();
       });
 
       input.addEventListener('keydown', (event) => {
-        if (event.key === 'Enter') {
+        if (event.key === 'Enter' && event.isTrusted) {
           event.preventDefault();
           triggerSearch();
         }
@@ -438,6 +441,9 @@
     confirmBtn.className = 'lf-confirm-btn';
     confirmBtn.textContent = 'Check library availability';
     confirmBtn.addEventListener('click', (event) => {
+      if (!event.isTrusted) {
+        return;
+      }
       event.stopPropagation();
       startBookCheck(title, selectionInfo);
     });

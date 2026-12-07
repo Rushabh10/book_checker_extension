@@ -107,6 +107,28 @@ async function getSettings() {
   };
 }
 
+function assertAllowedUrl(rawUrl, allowedProtocols) {
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error(`Invalid URL: ${rawUrl}`);
+  }
+  if (!allowedProtocols.includes(parsed.protocol)) {
+    throw new Error(`Disallowed URL scheme (${parsed.protocol}) for ${rawUrl}`);
+  }
+  return parsed.toString();
+}
+
+function isExtensionPageSender(sender) {
+  const allowedPrefix = `chrome-extension://${chrome.runtime.id}/`;
+  return (
+    sender?.id === chrome.runtime.id &&
+    typeof sender.url === 'string' &&
+    sender.url.startsWith(allowedPrefix)
+  );
+}
+
 async function saveSettings(settings) {
   const syncStore = chrome.storage?.sync || chrome.storage?.local;
   const localStore = chrome.storage?.local;
@@ -114,35 +136,50 @@ async function saveSettings(settings) {
     throw new Error('Chrome storage is unavailable');
   }
 
+  const rawBackendUrl =
+    String(settings?.backendUrl || DEFAULT_BACKEND_URL)
+      .trim()
+      .replace(/\/+$/, '') || DEFAULT_BACKEND_URL;
+  assertAllowedUrl(rawBackendUrl, ['http:', 'https:']);
+
+  const validatedLibraries = Array.isArray(settings?.libraries)
+    ? settings.libraries
+        .filter((lib) => lib && lib.searchUrl && String(lib.searchUrl).trim())
+        .map((lib, idx) => {
+          const searchUrl = String(lib.searchUrl).trim();
+          assertAllowedUrl(searchUrl, ['https:']);
+          const label = String(lib.label || '').trim() || `Library ${idx + 1}`;
+          const id =
+            String(lib.id || '')
+              .trim()
+              .toLowerCase()
+              .replace(/[^a-z0-9_]+/g, '_') ||
+            label.toLowerCase().replace(/[^a-z0-9_]+/g, '_') ||
+            `library_${idx + 1}`;
+          return {
+            id,
+            label,
+            searchUrl,
+            extraParams: lib.extraParams && typeof lib.extraParams === 'object' ? lib.extraParams : {},
+          };
+        })
+    : [];
+
+  const validatedLibbyUrls = Array.isArray(settings?.libbyUrls)
+    ? settings.libbyUrls
+        .map((u) => String(u || '').trim().replace(/\/+$/, ''))
+        .filter(Boolean)
+        .map((u) => {
+          assertAllowedUrl(u, ['https:']);
+          return u;
+        })
+    : [];
+
   const sanitizedSync = {
     mode: settings?.mode === 'backend' ? 'backend' : 'browser',
-    backendUrl:
-      String(settings?.backendUrl || DEFAULT_BACKEND_URL)
-        .trim()
-        .replace(/\/+$/, '') || DEFAULT_BACKEND_URL,
-    libraries: Array.isArray(settings?.libraries)
-      ? settings.libraries
-          .filter((lib) => lib && lib.searchUrl && String(lib.searchUrl).trim())
-          .map((lib, idx) => {
-            const label = String(lib.label || '').trim() || `Library ${idx + 1}`;
-            const id =
-              String(lib.id || '')
-                .trim()
-                .toLowerCase()
-                .replace(/[^a-z0-9_]+/g, '_') ||
-              label.toLowerCase().replace(/[^a-z0-9_]+/g, '_') ||
-              `library_${idx + 1}`;
-            return {
-              id,
-              label,
-              searchUrl: String(lib.searchUrl).trim(),
-              extraParams: lib.extraParams && typeof lib.extraParams === 'object' ? lib.extraParams : {},
-            };
-          })
-      : [],
-    libbyUrls: Array.isArray(settings?.libbyUrls)
-      ? settings.libbyUrls.map((u) => String(u || '').trim().replace(/\/+$/, '')).filter(Boolean)
-      : [],
+    backendUrl: rawBackendUrl,
+    libraries: validatedLibraries,
+    libbyUrls: validatedLibbyUrls,
   };
 
   const apiKey = String(settings?.openrouterApiKey || '').trim();
@@ -225,6 +262,7 @@ function waitForTabComplete(tabId, timeoutMs = TAB_LOAD_TIMEOUT_MS) {
 }
 
 async function fetchPageTextViaTab(url) {
+  assertAllowedUrl(url, ['https:']);
   const tab = await chrome.tabs.create({ url, active: false });
   try {
     await waitForTabComplete(tab.id);
@@ -496,7 +534,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message.type === 'GET_SETTINGS') {
     // Only extension-origin pages (e.g. options.html) may read the API key
-    if (sender.url && !sender.url.startsWith(`chrome-extension://${chrome.runtime.id}/`)) {
+    if (!isExtensionPageSender(sender)) {
       sendResponse({ ok: false, error: 'Unauthorized' });
       return false;
     }
@@ -507,7 +545,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.type === 'SAVE_SETTINGS') {
-    if (sender.url && !sender.url.startsWith(`chrome-extension://${chrome.runtime.id}/`)) {
+    if (!isExtensionPageSender(sender)) {
       sendResponse({ ok: false, error: 'Unauthorized' });
       return false;
     }

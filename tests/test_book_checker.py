@@ -2,7 +2,8 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 import main
-from backend.app import clean_title, normalize_result
+from pydantic import ValidationError
+from backend.app import CheckRequest, clean_title, is_allowed_origin, normalize_result
 
 
 SAMPLE_PHYSICAL = {
@@ -115,6 +116,15 @@ class BackendAndReportTests(unittest.TestCase):
     def test_clean_title_strips_quotes_brackets_and_spaces(self):
         self.assertEqual(clean_title('  “Thinking,   Fast and Slow”  '), "Thinking, Fast and Slow")
         self.assertEqual(clean_title("[Project Hail Mary]"), "Project Hail Mary")
+
+    def test_origin_and_title_length_validation(self):
+        self.assertTrue(is_allowed_origin(None))
+        self.assertTrue(is_allowed_origin("chrome-extension://abcdefghijklmnop"))
+        self.assertFalse(is_allowed_origin("https://evil.example.com"))
+        with self.assertRaises(ValidationError):
+            CheckRequest(title="x" * 201)
+        with self.assertRaises(ValidationError):
+            CheckRequest(title="")
 
     @patch("backend.app.get_site_labels", return_value={"sunnyvale": "Sunnyvale", "libby": "Libby"})
     def test_normalize_result_returns_dynamic_sources(self, _mock_labels):
