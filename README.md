@@ -2,6 +2,12 @@
 
 A local Chrome/Brave extension + FastAPI backend that checks whether a highlighted book title is available at your local libraries (BiblioCommons) and on Libby.
 
+## Demo
+
+<video src="./library_finder_demo.webm" controls width="100%">
+  <a href="./library_finder_demo.webm">Watch the demo video (library_finder_demo.webm)</a>
+</video>
+
 ## Features
 
 - **Highlight on any site:** Select a book title to get a compact **"Check library availability"** confirmation pill (so accidental highlights don't spend API tokens).
